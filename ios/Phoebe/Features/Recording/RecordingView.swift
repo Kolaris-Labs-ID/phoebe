@@ -493,27 +493,39 @@ private struct StoppedSummaryView: View {
 
 private struct PermissionExplanationSheet: View {
     let onContinue: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(spacing: Spacing.lg) {
-            Image(systemName: "mic")
-                .font(.system(size: 44, weight: .semibold))
-                .foregroundStyle(Palette.accent)
-                .accessibilityHidden(true)
-            Text(L("rec.perm.explain.title", table: .recording))
-                .font(Typography.title)
-                .foregroundStyle(Palette.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-            Text(L("rec.perm.explain.body", table: .recording))
-                .font(Typography.body)
-                .foregroundStyle(Palette.textSecondary)
-                .multilineTextAlignment(.center)
-            Spacer(minLength: 0)
-            PrimaryButton(L("rec.perm.explain.cta", table: .recording), action: onContinue)
+        ScrollView {
+            VStack(spacing: Spacing.lg) {
+                Image(systemName: "mic")
+                    .font(.system(size: 44, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+                    .accessibilityHidden(true)
+                Text(L("rec.perm.explain.title", table: .recording))
+                    .font(Typography.title)
+                    .foregroundStyle(Palette.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Text(L("rec.perm.explain.body", table: .recording))
+                    .font(Typography.body)
+                    .foregroundStyle(Palette.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, Spacing.xl)
+            .padding(.top, Spacing.xl * 2)
+            .padding(.bottom, Spacing.lg)
+            .frame(maxWidth: .infinity)
         }
-        .padding(Spacing.xl)
-        .padding(.top, Spacing.xl)
-        .presentationDetents([.medium, .large])
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom) {
+            PrimaryButton(L("rec.perm.explain.cta", table: .recording), action: onContinue)
+                .padding(.horizontal, Spacing.xl)
+                .padding(.top, Spacing.sm)
+                .padding(.bottom, Spacing.xl)
+                .background(Palette.surface)
+        }
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .background(Palette.surface.ignoresSafeArea())
     }
 }

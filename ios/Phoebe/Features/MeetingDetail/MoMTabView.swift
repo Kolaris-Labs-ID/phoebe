@@ -127,7 +127,7 @@ struct MoMTab: View {
             Text(verbatim: title)
                 .font(Typography.headline)
                 .foregroundStyle(Palette.textPrimary)
-            HStack(spacing: Spacing.sm) {
+            EditorFlowLayout(spacing: Spacing.sm) {
                 if document?.reviewStatus == .reviewed {
                     StatusChip(.reviewed)
                 } else {

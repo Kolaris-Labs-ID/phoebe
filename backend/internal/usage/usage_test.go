@@ -1,11 +1,13 @@
 package usage_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"phoebe/internal/apperr"
+	"phoebe/internal/audio"
 	"phoebe/internal/db"
 	"phoebe/internal/httpapi"
 	"phoebe/internal/ids"
@@ -215,6 +218,31 @@ func TestReserveConsumeRelease(t *testing.T) {
 	if _, _, err := startTranscription(t, s, pool, u.ID, m2, a2, 39_000); err != nil {
 		t.Fatalf("re-reserve after release: %v", err)
 	}
+}
+
+// The merged fixture is three 1.3 s segments: playable 3900 ms (edit list) bills 4 s, not the 5 s of its stts
+// sum (4416 ms, AAC priming per segment) nor the 6 s of per-segment rounding.
+func TestMergedRecordingBillsPlayableSeconds(t *testing.T) {
+	b, err := os.ReadFile("../audio/testdata/merged_3seg.m4a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, ms, err := audio.Probe(bytes.NewReader(b), int64(len(b)))
+	if err != nil || ct != audio.M4A || ms != 3900 {
+		t.Fatalf("probe: %s %d ms %v, want audio/mp4 3900 ms", ct, ms, err)
+	}
+	s, pool := newService(t)
+	u := testutil.CreateUser(t, pool, 100)
+	m := testutil.CreateMeeting(t, pool, u.ID)
+	r, _, err := startTranscription(t, s, pool, u.ID, m, createAsset(t, pool, u.ID, m, ms), ms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLedger(t, mustGet(t, s, u.ID), 0, 4, 96)
+	if err := db.InTx(ctx, pool, func(tx pgx.Tx) error { return usage.Consume(ctx, tx, u.ID, r) }); err != nil {
+		t.Fatal(err)
+	}
+	checkLedger(t, mustGet(t, s, u.ID), 4, 0, 96)
 }
 
 func TestReleaseMeetingAndUser(t *testing.T) {

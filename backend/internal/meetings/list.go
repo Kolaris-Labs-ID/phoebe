@@ -35,7 +35,10 @@ var jobTypeOrder = []string{"transcribe", "generate_notes", "generate_mom"}
 // any other body/query id (backend.md §2).
 func (s *Service) List(ctx context.Context, userID string, lq ListQuery) ([]ListItem, *Cursor, error) {
 	var fe fieldErrs
-	if utf8.RuneCountInString(lq.Q) > MaxQuery {
+	switch {
+	case !apperr.ValidText(lq.Q):
+		fe.add("q", apperr.ReasonInvalid)
+	case utf8.RuneCountInString(lq.Q) > MaxQuery:
 		fe.add("q", apperr.ReasonTooLong)
 	}
 	var folderID, tagID *string

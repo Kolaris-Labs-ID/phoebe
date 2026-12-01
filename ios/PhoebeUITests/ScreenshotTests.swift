@@ -23,8 +23,7 @@ final class ScreenshotTests: XCTestCase {
         snap("02-onboarding-signin")
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        _ = scrollTo(field)
-        field.tap()
+        XCTAssertTrue(focus(field), "dev login field not reachable")
         field.typeText("shots\n")
         XCTAssertTrue(app.buttons[T("Onboarding", "onb.start")].waitForExistence(timeout: 10))
         snap("03-onboarding-language")
@@ -101,6 +100,21 @@ final class ScreenshotTests: XCTestCase {
             app.swipeUp()
         }
         return element.exists && element.isHittable
+    }
+
+    // At accessibility sizes the field can sit under the pinned sign-in footer, where a tap misses it.
+    // The field is in the last card, so scroll the content to its end, then require keyboard focus.
+    private func focus(_ field: XCUIElement) -> Bool {
+        var last = field.frame
+        for _ in 0..<8 {
+            app.swipeUp()
+            if field.frame == last { break }
+            last = field.frame
+        }
+        guard field.exists, field.isHittable else { return false }
+        field.tap()
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+        return XCTWaiter.wait(for: [focused], timeout: 5) == .completed
     }
 
     private func snap(_ name: String) {

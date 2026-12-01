@@ -178,6 +178,20 @@ struct MeetingDetailFeatureTests {
         #expect(PipelineStep.notes.icon(for: .active(percent: nil)) == "sparkles")
     }
 
+    // Issue #1: purging while the detail screen is still on the stack traps SwiftData on iOS 26.
+    @MainActor @Test func deletingPopsTheMeetingScreensBeforeThePurge() async throws {
+        let h = try SyncHarness()
+        let id = UUID(), other = UUID()
+        h.app.path = [.meeting(other), .meeting(id), .editor(meetingID: id, kind: .mom)]
+        let model = MeetingDetailModel(meetingID: id)
+        let delete = Task { await model.deleteMeeting(player: PlayerModel(), app: h.app) }
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(h.app.path == [.meeting(other)])
+        #expect(model.deleting)
+        await delete.value
+    }
+
     @Test func meetingDetailStringsExistInBothLanguages() throws {
         let en = try #require(strings(table: "MeetingDetail", localization: "en"))
         let id = try #require(strings(table: "MeetingDetail", localization: "id"))

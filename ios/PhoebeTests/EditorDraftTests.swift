@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Phoebe
 
@@ -161,5 +162,45 @@ struct EditorDraftTests {
         #expect(SaveStateResolver.resolve(debouncing: false, pending: pending, online: true, flushing: false, flushFailed: true) == .notSynced)
         let conflict = PendingEditSnapshot(hasPendingWork: true, conflictCurrentRevision: 5)
         #expect(SaveStateResolver.resolve(debouncing: false, pending: conflict, online: false, flushing: false, flushFailed: false) == .notSynced)
+    }
+
+    static func fixed(_ w: CGFloat, _ h: CGFloat) -> (ProposedViewSize) -> CGSize { { _ in CGSize(width: w, height: h) } }
+
+    static func wrappingText(ideal: CGFloat, line: CGFloat) -> (ProposedViewSize) -> CGSize {
+        { p in
+            let w = min(ideal, p.width ?? ideal)
+            return CGSize(width: w, height: line * (ideal / w).rounded(.up))
+        }
+    }
+
+    @Test func flowLayoutKeepsItemsOnOneRowWhenTheyFit() {
+        let r = EditorFlowLayout.arrange(width: 200, spacing: 8, measure: [Self.fixed(50, 20), Self.fixed(60, 40)])
+        #expect(r.frames == [CGRect(x: 0, y: 10, width: 50, height: 20), CGRect(x: 58, y: 0, width: 60, height: 40)])
+        #expect(r.size == CGSize(width: 118, height: 40))
+    }
+
+    @Test func flowLayoutBreaksLinesBetweenItems() {
+        let r = EditorFlowLayout.arrange(width: 200, spacing: 8, measure: [Self.fixed(80, 20), Self.fixed(80, 20), Self.fixed(80, 20)])
+        #expect(r.frames.map(\.origin) == [CGPoint(x: 0, y: 0), CGPoint(x: 88, y: 0), CGPoint(x: 0, y: 28)])
+        #expect(r.size == CGSize(width: 168, height: 48))
+    }
+
+    @Test func flowLayoutGivesWideItemTheFullLineAndLetsItWrap() {
+        let r = EditorFlowLayout.arrange(width: 200, spacing: 8, measure: [Self.fixed(50, 20), Self.wrappingText(ideal: 500, line: 20)])
+        #expect(r.frames[1] == CGRect(x: 0, y: 28, width: 200, height: 60))
+        #expect(r.size == CGSize(width: 200, height: 88))
+        #expect(r.frames.allSatisfy { $0.maxX <= 200 })
+    }
+
+    @Test func flowLayoutClampsRigidItemsToTheLineWidth() {
+        let r = EditorFlowLayout.arrange(width: 100, spacing: 8, measure: [Self.fixed(300, 20)])
+        #expect(r.frames == [CGRect(x: 0, y: 0, width: 100, height: 20)])
+    }
+
+    @Test func flowLayoutUnboundedWidthUsesOneRow() {
+        let r = EditorFlowLayout.arrange(width: nil, spacing: 8, measure: [Self.fixed(80, 20), Self.wrappingText(ideal: 500, line: 20)])
+        #expect(r.frames.map(\.minY) == [0, 0])
+        #expect(r.size == CGSize(width: 588, height: 20))
+        #expect(EditorFlowLayout.arrange(width: 100, spacing: 8, measure: []).size == .zero)
     }
 }

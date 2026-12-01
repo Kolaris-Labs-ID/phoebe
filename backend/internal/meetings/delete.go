@@ -3,6 +3,7 @@ package meetings
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -38,9 +39,11 @@ func (s *Service) Delete(ctx context.Context, userID, meetingID string) (time.Ti
 		if err := db.LockMeeting(ctx, tx, meetingID, userID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
+		var deletedAt time.Time
+		if err := tx.QueryRow(ctx, `
 			WITH m AS (UPDATE meetings SET deleted_at = now(), updated_at = now() WHERE id = $1 RETURNING id, user_id, deleted_at)
-			INSERT INTO deleted_meetings (id, user_id, deleted_at) SELECT id, user_id, deleted_at FROM m`, meetingID); err != nil {
+			INSERT INTO deleted_meetings (id, user_id, deleted_at) SELECT id, user_id, deleted_at FROM m
+			RETURNING deleted_at`, meetingID).Scan(&deletedAt); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, cancelUploadsSQL+`meeting_id = $1`, meetingID); err != nil {
@@ -55,7 +58,7 @@ func (s *Service) Delete(ctx context.Context, userID, meetingID string) (time.Ti
 		j, err := jobs.Enqueue(ctx, tx, jobs.NewJob{
 			Type:           jobs.TypePurgeMeeting,
 			Trigger:        jobs.TriggerSystem,
-			IdempotencyKey: "sys:purge_meeting:" + meetingID,
+			IdempotencyKey: purgeMeetingKey(meetingID, deletedAt),
 			Payload:        purgeMeetingPayload{MeetingID: meetingID, UserID: userID},
 			MaxAttempts:    jobs.PurgeMaxAttempts,
 			RunAfter:       time.Now().Add(s.cfg.PurgeDelay),
@@ -68,6 +71,12 @@ func (s *Service) Delete(ctx context.Context, userID, meetingID string) (time.Ti
 		return nil
 	})
 	return at, err
+}
+
+// Keyed by tombstone, not bare meeting id: a pre-0006 account purge could drop a tombstone
+// and let the id be reused while its old purge job still holds a bare-id key.
+func purgeMeetingKey(meetingID string, deletedAt time.Time) string {
+	return "sys:purge_meeting:" + meetingID + ":" + strconv.FormatInt(deletedAt.UnixMicro(), 10)
 }
 
 // TombstoneUser is the meetings part of account deletion (backend.md §11), run inside the

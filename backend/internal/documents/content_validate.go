@@ -146,6 +146,8 @@ func (v *validator) checkText(p string, x any, min, max int) string {
 	s = strings.TrimSpace(s)
 	n := utf8.RuneCountInString(s)
 	switch {
+	case !apperr.ValidText(s):
+		v.fail(p, apperr.ReasonInvalid)
 	case n < min:
 		v.fail(p, apperr.ReasonTooShort)
 	case n > max:

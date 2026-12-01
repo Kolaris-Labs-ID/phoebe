@@ -62,7 +62,7 @@ final class SyncEngine: SyncEngineAPI {
         lastPullFailed = false
 
         for meeting in store.meetings() where meeting.isServerCreated && !seen.contains(meeting.id) && meeting.localPhase != .orphaned {
-            await store.confirmMissing(meeting.id, api: env.api, uploads: env.app.uploads)
+            await store.confirmMissing(meeting.id, env: env, uploads: env.app.uploads)
         }
         for id in changed where store.meeting(id).map({ !$0.activeJobTypes.isEmpty }) == true {
             await refreshMeeting(id)
@@ -126,7 +126,7 @@ final class SyncEngine: SyncEngineAPI {
                 await SyncRemote.refreshDocument(id, kind: kind, env: env)
             }
         } catch APIError.notFound {
-            await store.confirmMissing(id, api: env.api, uploads: env.app.uploads)
+            await store.confirmMissing(id, env: env, uploads: env.app.uploads)
         } catch {
             SyncLog.logger.info("refresh meeting failed: \(error.localizedDescription, privacy: .public)")
         }
@@ -194,7 +194,7 @@ final class SyncEngine: SyncEngineAPI {
             switch await outbox.push(mutation) {
             case .done, .blocked: continue
             case .missing:
-                await store.confirmMissing(id, api: env.api, uploads: env.app.uploads)
+                await store.confirmMissing(id, env: env, uploads: env.app.uploads)
                 return .missing
             case let other: return other
             }
@@ -204,7 +204,7 @@ final class SyncEngine: SyncEngineAPI {
         switch await edits.push(id) {
         case .stop: return .stop
         case .missing:
-            await store.confirmMissing(id, api: env.api, uploads: env.app.uploads)
+            await store.confirmMissing(id, env: env, uploads: env.app.uploads)
             return .missing
         case .retry: return .retry
         default: break
@@ -218,7 +218,7 @@ final class SyncEngine: SyncEngineAPI {
             case .retryLater(let error?) where error == .offline || error == .unauthenticated:
                 return .stop
             case .missing:
-                await store.confirmMissing(id, api: env.api, uploads: env.app.uploads)
+                await store.confirmMissing(id, env: env, uploads: env.app.uploads)
                 return .missing
             default:
                 break
@@ -354,7 +354,7 @@ final class SyncEngine: SyncEngineAPI {
         case .waiting(let error):
             throw error
         case .missing:
-            await store.confirmMissing(meetingID, api: env.api, uploads: env.app.uploads)
+            await store.confirmMissing(meetingID, env: env, uploads: env.app.uploads)
             throw APIError.notFound
         case .retryLater(let error?) where !error.isAmbiguous && error != .offline && error != .uploadBusy:
             if error == .audioNotReady { return }

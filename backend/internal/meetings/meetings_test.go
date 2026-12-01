@@ -646,7 +646,11 @@ func TestDeleteDuringActiveJob(t *testing.T) {
 	if e.count(t, `SELECT count(*) FROM deleted_meetings WHERE id = $1 AND user_id = $2`, m.ID, a.ID) != 1 {
 		t.Fatal("no permanent tombstone")
 	}
-	pj, err := jobs.GetByKey(ctx, e.pool, "", "sys:purge_meeting:"+m.ID)
+	var deletedAt time.Time
+	if err := e.pool.QueryRow(ctx, `SELECT deleted_at FROM deleted_meetings WHERE id = $1`, m.ID).Scan(&deletedAt); err != nil {
+		t.Fatal(err)
+	}
+	pj, err := jobs.GetByKey(ctx, e.pool, "", purgeMeetingKey(m.ID, deletedAt))
 	if err != nil || pj.Status != jobs.StatusQueued || pj.MaxAttempts != jobs.PurgeMaxAttempts || pj.UserID != nil || pj.MeetingID != nil {
 		t.Fatalf("purge job: %+v %v", pj, err)
 	}
@@ -718,6 +722,52 @@ func TestDeleteDuringActiveJob(t *testing.T) {
 	}
 	if pj2, _ = jobs.Get(ctx, e.pool, pj.ID); pj2.Status != jobs.StatusSucceeded {
 		t.Fatal("rerun purge", pj2.Status)
+	}
+}
+
+// Issue #3: before 0006 an account purge removed tombstones, so an id could be reused while
+// its old purge job still held the bare-id key; deleting it again must not 500 and must purge.
+func TestDeleteReusedIDWithLegacyPurgeJob(t *testing.T) {
+	e := newEnv(t)
+	a := testutil.CreateUser(t, e.pool, 3600)
+	m := e.create(t, a.ID, CreateInput{})
+	legacyKey := "sys:purge_meeting:" + m.ID
+	if _, err := jobs.Enqueue(ctx, e.pool, jobs.NewJob{Type: jobs.TypePurgeMeeting, Trigger: jobs.TriggerSystem,
+		IdempotencyKey: legacyKey, Payload: purgeMeetingPayload{MeetingID: m.ID, UserID: ids.New()},
+		MaxAttempts: jobs.PurgeMaxAttempts, CorrelationID: ids.New()}); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(t, `UPDATE jobs SET status = 'succeeded', finished_at = now(), result = '{}' WHERE idempotency_key = $1`, legacyKey)
+	key := "u/" + a.ID + "/m/" + m.ID + "/audio/a.wav"
+	if _, err := e.store.Put(ctx, key, strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := e.svc.Delete(ctx, a.ID, m.ID); err != nil {
+		t.Fatal("delete with legacy purge key:", err)
+	}
+	var pid string
+	if err := e.pool.QueryRow(ctx, `SELECT id FROM jobs WHERE type = 'purge_meeting' AND status = 'queued' AND payload->>'meeting_id' = $1`,
+		m.ID).Scan(&pid); err != nil {
+		t.Fatal("no purge job for the new tombstone:", err)
+	}
+	e.exec(t, `UPDATE jobs SET run_after = now() WHERE id = $1`, pid)
+	runner := jobs.NewRunner(e.pool, testutil.DiscardLogger(), jobs.RunnerConfig{WorkerID: "test", Lease: time.Minute, RetryBase: time.Second})
+	runner.Register(jobs.TypePurgeMeeting, e.svc.PurgeMeetingSpec())
+	if ran, err := runner.RunOnce(ctx); !ran || err != nil {
+		t.Fatal(ran, err)
+	}
+	if pj, _ := jobs.Get(ctx, e.pool, pid); pj.Status != jobs.StatusSucceeded {
+		t.Fatal("purge job", pj.Status)
+	}
+	if e.count(t, `SELECT count(*) FROM meetings WHERE id = $1`, m.ID) != 0 {
+		t.Fatal("meeting rows escaped purge")
+	}
+	if _, ok, _ := e.store.Stat(ctx, key); ok {
+		t.Fatal("meeting files escaped purge")
+	}
+	if e.count(t, `SELECT count(*) FROM deleted_meetings WHERE id = $1`, m.ID) != 1 {
+		t.Fatal("tombstone lost")
 	}
 }
 

@@ -86,7 +86,10 @@ func validTimezone(tz string) bool {
 
 func normTitle(fe *fieldErrs, s string) string {
 	s = strings.TrimSpace(s)
-	if utf8.RuneCountInString(s) > MaxTitle {
+	switch {
+	case !apperr.ValidText(s):
+		fe.add("title", apperr.ReasonInvalid)
+	case utf8.RuneCountInString(s) > MaxTitle:
 		fe.add("title", apperr.ReasonTooLong)
 	}
 	return s
@@ -103,6 +106,9 @@ func normParticipants(fe *fieldErrs, ps []string) []string {
 		switch {
 		case p == "":
 			fe.add("participants", apperr.ReasonTooShort)
+			return nil
+		case !apperr.ValidText(p):
+			fe.add("participants", apperr.ReasonInvalid)
 			return nil
 		case utf8.RuneCountInString(p) > MaxParticipant:
 			fe.add("participants", apperr.ReasonTooLong)

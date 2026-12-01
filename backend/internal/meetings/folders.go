@@ -84,6 +84,8 @@ func normLabelName(name *string) (string, error) {
 	switch {
 	case n == "":
 		return "", apperr.Field("name", apperr.ReasonTooShort)
+	case !apperr.ValidText(n):
+		return "", apperr.Field("name", apperr.ReasonInvalid)
 	case utf8.RuneCountInString(n) > MaxLabelName:
 		return "", apperr.Field("name", apperr.ReasonTooLong)
 	}

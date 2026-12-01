@@ -107,8 +107,13 @@ struct MeetingDetailView: View {
         Binding(get: { DetailTab(rawValue: tabRaw) ?? .transcript }, set: { tabRaw = $0.rawValue })
     }
 
+    // A meeting deleted underneath the screen can linger in @Query results; SwiftData traps on reading it.
+    private var meeting: Meeting? {
+        meetings.first.flatMap { $0.isDeleted || $0.modelContext == nil ? nil : $0 }
+    }
+
     private var data: DetailData? {
-        guard let meeting = meetings.first else { return nil }
+        guard let meeting else { return nil }
         var docs: [DocumentKind: Document] = [:]
         for d in documents { docs[d.kind] = d }
         var latestJobs: [JobType: ProcessingJob] = [:]
@@ -133,8 +138,9 @@ struct MeetingDetailView: View {
     private var aiSlotBlocked: Bool { intents.contains(where: IntentSender.isBlockedByAILimit) }
 
     private var contentKey: String {
+        guard let meeting else { return "" }
         let docs = documents.map { "\($0.kindRaw)\($0.currentRevisionNumber)" }.sorted().joined()
-        return "\(meetings.first?.hasTranscript == true)\(transcripts.count)\(docs)\(revisions.count)\(app.isOnline)"
+        return "\(meeting.hasTranscript)\(transcripts.count)\(docs)\(revisions.count)\(app.isOnline)"
     }
 
     var body: some View {
@@ -170,7 +176,7 @@ struct MeetingDetailView: View {
             await app.sync.refreshMeeting(meetingID)
         }
         .task(id: contentKey) {
-            await model.ensureContent(app: app, meeting: meetings.first, transcripts: transcripts, documents: documents, revisions: revisions)
+            await model.ensureContent(app: app, meeting: meeting, transcripts: transcripts, documents: documents, revisions: revisions)
         }
         .onDisappear {
             app.poller.stop(.meeting(meetingID))
@@ -183,7 +189,7 @@ struct MeetingDetailView: View {
                 app.toasts.show(L("editor.leave.saved", table: .meetingDetail))
             }
         }
-        .onChange(of: meetings.first?.hasTranscript ?? false) { old, new in
+        .onChange(of: meeting?.hasTranscript ?? false) { old, new in
             guard !old, new else { return }
             AccessibilityNotification.Announcement(LS("detail.transcript.ready", table: .meetingDetail)).post()
         }
@@ -414,6 +420,10 @@ private struct DetailHeader: View {
     var titleFocused: AccessibilityFocusState<Bool>.Binding
 
     var body: some View {
+        if !meeting.isDeleted, meeting.modelContext != nil { header }
+    }
+
+    private var header: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             Button { model.showMetadata = true } label: {
                 Text(verbatim: meeting.title.nonBlank ?? LS("detail.untitled", table: .meetingDetail))

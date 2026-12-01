@@ -82,8 +82,12 @@ func TestDetectSilence(t *testing.T) {
 func TestDetectSilenceSignalExitNotUndecodable(t *testing.T) {
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "pid")
+	progress := filepath.Join(dir, "progress")
 	wrapper := filepath.Join(dir, "ffmpeg")
-	script := fmt.Sprintf("#!/bin/sh\necho $$ > '%s'\nexec '%s' -re \"$@\"\n", pidFile, ffmpegPath(t))
+	// No start deadline: macOS assesses a new executable on its first run (seconds, far more under load). Readiness
+	// is ffmpeg's first -progress report, written from its main loop after its signal handlers are installed; a
+	// SIGTERM before that hits the shell or ffmpeg's default action instead of the caught-signal exit.
+	script := fmt.Sprintf("#!/bin/sh\necho $$ > '%s'\nexec '%s' -progress '%s' -re \"$@\"\n", pidFile, ffmpegPath(t), progress)
 	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -94,14 +98,21 @@ func TestDetectSilenceSignalExitNotUndecodable(t *testing.T) {
 		errc <- err
 	}()
 	pid := 0
-	for deadline := time.Now().Add(10 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	stuck := time.After(5 * time.Minute)
+	for pid == 0 {
+		select {
+		case err := <-errc:
+			t.Fatalf("ffmpeg exited before it was signalled: %v", err)
+		case <-stuck:
+			t.Fatal("ffmpeg wrote no progress report within 5 min")
+		case <-time.After(20 * time.Millisecond):
+		}
+		if b, _ := os.ReadFile(progress); !strings.Contains(string(b), "progress=") {
+			continue
+		}
 		b, _ := os.ReadFile(pidFile)
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 	}
-	if pid == 0 {
-		t.Fatal("ffmpeg did not start")
-	}
-	time.Sleep(time.Second)
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
