@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/binary"
 	"io"
+	"math/bits"
 )
 
 type box struct {
@@ -34,7 +35,7 @@ func readBoxes(r io.ReaderAt, start, end int64) ([]box, error) {
 			}
 			size, hdr = int64(binary.BigEndian.Uint64(h[8:16])), 16
 		}
-		if size < hdr || size > end-pos {
+		if size < hdr || size > end-pos || len(out) == maxChildren {
 			return nil, corrupt()
 		}
 		out = append(out, box{string(h[4:8]), pos + hdr, size - hdr})
@@ -43,6 +44,9 @@ func readBoxes(r io.ReaderAt, start, end int64) ([]box, error) {
 	return out, nil
 }
 
+// maxChildren bounds the boxes kept per container: 8-byte boxes would otherwise cost ~20× the file size in memory.
+const maxChildren = 4096
+
 func findBox(bs []box, typ string) (box, bool) {
 	for _, b := range bs {
 		if b.typ == typ {
@@ -50,6 +54,20 @@ func findBox(bs []box, typ string) (box, bool) {
 		}
 	}
 	return box{}, false
+}
+
+// findOne is findBox for a box that must not repeat: AVFoundation reads the first edts/elst, ffmpeg the last.
+func findOne(bs []box, typ string) (b box, ok bool, err error) {
+	for _, c := range bs {
+		if c.typ != typ {
+			continue
+		}
+		if ok {
+			return box{}, false, corrupt()
+		}
+		b, ok = c, true
+	}
+	return b, ok, nil
 }
 
 func childBoxes(r io.ReaderAt, parent box) ([]box, error) {
@@ -85,6 +103,7 @@ func mediaTimes(r io.ReaderAt, b box) (timescale, duration uint64, err error) {
 type soundTrack struct {
 	timescale, mdhdDuration uint64
 	ticks, samples, payload uint64
+	elst                    *box
 }
 
 func probeM4A(r io.ReaderAt, size int64) (durationMS, payload int64, err error) {
@@ -149,7 +168,100 @@ func probeM4A(r io.ReaderAt, size int64) (durationMS, payload int64, err error) 
 		return 0, 0, corrupt()
 	}
 	durationMS = int64(t.ticks/t.timescale*1000 + t.ticks%t.timescale*1000/t.timescale)
+	if t.elst != nil {
+		ms, ok, err := playableMS(r, *t.elst, mvhdScale, t)
+		if err != nil {
+			return 0, 0, err
+		}
+		if ok {
+			durationMS = ms
+		}
+	}
 	return durationMS, int64(t.payload), nil
+}
+
+// playableMS is the presented duration per the edit list (backend.md §7.4): the sum of the non-empty edits.
+// The app's merge writes one edit per segment covering that segment's audio; its stts sum also counts every
+// segment's AAC priming and padding. Empty edits (media_time -1) present no audio. ok is false for a 0-entry
+// list: the caller keeps the stts sum.
+func playableMS(r io.ReaderAt, elst box, movieScale uint64, t *soundTrack) (ms int64, ok bool, err error) {
+	p, err := boxBytes(r, elst, 8)
+	if err != nil {
+		return 0, false, err
+	}
+	entryLen := int64(12)
+	switch p[0] {
+	case 0:
+	case 1:
+		entryLen = 20
+	default:
+		return 0, false, corrupt()
+	}
+	if movieScale == 0 {
+		return 0, false, corrupt()
+	}
+	n := binary.BigEndian.Uint32(p[4:8])
+	if n == 0 {
+		return 0, false, nil
+	}
+	br, err := tableReader(r, elst, 8, int64(n), entryLen)
+	if err != nil {
+		return 0, false, err
+	}
+	// segment_duration is rounded in the movie timescale, so an edit ending at the media end may overshoot it by
+	// one movie tick.
+	end := t.ticks + (t.timescale+movieScale-1)/movieScale
+	// ffmpeg decodes at least a whole sample per edit, so a shorter edit counts as one (else tiny repeated edits
+	// would decode far more audio than is billed).
+	minDur, _ := mulDiv(t.ticks/t.samples, movieScale, t.timescale)
+	e := make([]byte, entryLen)
+	var sum uint64
+	for ; n > 0; n-- {
+		if err := readUint32s(br, e); err != nil {
+			return 0, false, err
+		}
+		var dur uint64
+		var mediaTime int64
+		if entryLen == 20 {
+			dur, mediaTime = binary.BigEndian.Uint64(e[0:8]), int64(binary.BigEndian.Uint64(e[8:16]))
+		} else {
+			dur, mediaTime = uint64(binary.BigEndian.Uint32(e[0:4])), int64(int32(binary.BigEndian.Uint32(e[4:8])))
+		}
+		if mediaTime == -1 {
+			continue
+		}
+		if mediaTime < 0 {
+			return 0, false, corrupt()
+		}
+		// AVFoundation writes rate 1 only; ffmpeg ignores the rate and plays the edit, so no rate yields a safe duration.
+		if binary.BigEndian.Uint32(e[entryLen-4:]) != 1<<16 {
+			return 0, false, corrupt()
+		}
+		mediaDur, ok := mulDiv(dur, t.timescale, movieScale)
+		if !ok || mediaDur > end || uint64(mediaTime) > end-mediaDur {
+			return 0, false, corrupt()
+		}
+		dur = max(dur, minDur)
+		if dur > maxSum-sum {
+			return 0, false, corrupt()
+		}
+		sum += dur
+	}
+	v, ok := mulDiv(sum, 1000, movieScale)
+	if !ok || v > 1<<53 {
+		return 0, false, corrupt()
+	}
+	return int64(v), true, nil
+}
+
+// mulDiv is a*b/c in 128 bits; ok is false when c is 0 or the quotient overflows uint64.
+func mulDiv(a, b, c uint64) (uint64, bool) {
+	hi, lo := bits.Mul64(a, b)
+	if c == 0 || hi >= c {
+		return 0, false
+	}
+	q, _ := bits.Div64(hi, lo, c)
+	return q, true
 }
 
 // parseTrak returns the handler type, plus the parsed track for an AAC (mp4a) sound track.
@@ -232,6 +344,23 @@ func parseTrak(r io.ReaderAt, trak box) (string, *soundTrack, error) {
 		return "", nil, corrupt()
 	}
 	t.payload = payload
+	edts, ok, err := findOne(kids, "edts")
+	if err != nil {
+		return "", nil, err
+	}
+	if ok {
+		ek, err := childBoxes(r, edts)
+		if err != nil {
+			return "", nil, err
+		}
+		elst, ok, err := findOne(ek, "elst")
+		if err != nil {
+			return "", nil, err
+		}
+		if ok {
+			t.elst = &elst
+		}
+	}
 	return handler, &t, nil
 }
 
