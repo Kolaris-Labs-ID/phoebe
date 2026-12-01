@@ -182,16 +182,41 @@ struct SyncStore {
     }
 
     // 404 on a meeting-scoped read or write: confirm before acting (ios.md §10 Pull).
-    func confirmMissing(_ meetingID: UUID, api: APIClient, uploads: (any UploadManaging)?) async {
+    func confirmMissing(_ meetingID: UUID, env: ServiceEnvironment, uploads: (any UploadManaging)?) async {
         do {
-            let dto = try await api.send(Endpoints.meeting(meetingID)).meeting
+            let dto = try await env.api.send(Endpoints.meeting(meetingID)).meeting
             if let m = meeting(meetingID) { MeetingMirror(store: self).apply(dto, to: m) }
             save()
         } catch APIError.notFound {
-            let keepsLocalData = hasPendingWork(meetingID) || localRecording(meetingID) != nil || SyncFiles.hasLocalAudio(meetingID)
-            if keepsLocalData { markOrphaned(meetingID, uploads: uploads) } else { purgeMeeting(meetingID, uploads: uploads) }
+            guard !keepsLocalData(meetingID) else {
+                markOrphaned(meetingID, uploads: uploads)
+                return
+            }
+            await env.app.closeMeetingScreens(meetingID)
+            purgeMeeting(meetingID, uploads: uploads)
         } catch {
             SyncLog.logger.info("confirm missing deferred: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    private func keepsLocalData(_ meetingID: UUID) -> Bool {
+        hasPendingWork(meetingID) || localRecording(meetingID) != nil || SyncFiles.hasLocalAudio(meetingID)
+    }
+}
+
+extension AppModel {
+    // A pushed meeting screen keeps reading the meeting's SwiftData models until its pop transition ends,
+    // and SwiftData traps on reading a purged model (iOS 26): pop first, purge after the transition.
+    func closeMeetingScreens(_ meetingID: UUID) async {
+        let before = path.count
+        path.removeAll { route in
+            switch route {
+            case .meeting(let id), .editor(let id, _): id == meetingID
+            case .settings: false
+            }
+        }
+        guard path.count < before else { return }
+        // Unstructured so a cancelled caller (e.g. an upload run cancelled by the purge) still waits.
+        await Task { try? await Task.sleep(for: .milliseconds(700)) }.value
     }
 }

@@ -213,6 +213,21 @@ struct SyncEngineTests {
         #expect(h.store.meeting(meeting.id) == nil)
     }
 
+    @Test func notFoundClosesTheOpenMeetingScreenBeforePurging() async throws {
+        let h = try SyncHarness()
+        let id = h.seedMeeting().id
+        h.app.path = [.meeting(id), .editor(meetingID: id, kind: .mom)]
+        h.server.always("GET", "/v1/meetings/\(id.lower)", .error(404, "not_found"))
+        let engine = h.engine()
+        let refresh = Task { await engine.refreshMeeting(id) }
+        for _ in 0..<200 where !h.app.path.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+
+        #expect(h.app.path.isEmpty)
+        #expect(h.store.meeting(id) != nil)
+        await refresh.value
+        #expect(h.store.meeting(id) == nil)
+    }
+
     @Test func startedAtChangedMidPaginationDeletesNothing() async throws {
         let h = try SyncHarness()
         let a = h.seedMeeting(), b = h.seedMeeting(), c = h.seedMeeting()

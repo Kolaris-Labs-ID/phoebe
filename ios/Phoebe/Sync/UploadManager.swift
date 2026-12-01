@@ -268,7 +268,7 @@ final class UploadManager: UploadManaging {
             return nil
 
         case .confirmMissing:
-            await store.confirmMissing(meeting.id, api: env.api, uploads: self)
+            await store.confirmMissing(meeting.id, env: env, uploads: self)
             return nil
 
         case .waitForConnection:
@@ -438,7 +438,7 @@ final class UploadManager: UploadManaging {
             await sleep(backoff.nextDelay())
             return true
         case .missing:
-            await store.confirmMissing(meetingID, api: env.api, uploads: self)
+            await store.confirmMissing(meetingID, env: env, uploads: self)
             return false
         default:
             return false

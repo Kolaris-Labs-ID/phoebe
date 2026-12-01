@@ -397,16 +397,8 @@ final class MeetingDetailModel {
         app.poller.stop(.meeting(meetingID))
         app.uploads.cancel(meetingID: meetingID)
         PlayerModel.removeCache(meetingID: meetingID)
+        await app.closeMeetingScreens(meetingID)
         app.sync.enqueue(.deleteMeeting(meetingID))
-        try? await Task.sleep(for: .milliseconds(300))
-        let id = meetingID
-        app.path.removeAll { route in
-            switch route {
-            case .meeting(let m): m == id
-            case .editor(let m, _): m == id
-            case .settings: false
-            }
-        }
         app.toasts.show(L("detail.deleted", table: .meetingDetail))
     }
 }

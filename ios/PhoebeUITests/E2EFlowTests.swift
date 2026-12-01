@@ -226,10 +226,7 @@ final class E2EFlowTests: XCTestCase {
         create.tap()
         sleep(1)
         // An active search hides the sheet's toolbar until the system search cancel button ends it.
-        for label in ["Batalkan", "Cancel"] where app.buttons[label].exists {
-            app.buttons[label].tap()
-            sleep(1)
-        }
+        endSearch()
         tap(T("Common", "common.done"))
         sleep(3)
         snap("e2e-restore-05b-tagged")
@@ -237,10 +234,7 @@ final class E2EFlowTests: XCTestCase {
 
         app.navigationBars.buttons.element(boundBy: 0).tap()
         sleep(1)
-        for label in ["Batalkan", "Cancel"] where app.buttons[label].exists {
-            app.buttons[label].tap()
-            sleep(1)
-        }
+        endSearch()
         tap(T("Library", "library.settings"))
         let deleteAccount = app.buttons[T("Settings", "settings.delete")].firstMatch
         XCTAssertTrue(scrollTo(deleteAccount), "delete account button")
@@ -412,6 +406,16 @@ final class E2EFlowTests: XCTestCase {
         XCTAssertTrue(element.waitForExistence(timeout: timeout), "missing button \(label)", file: file, line: line)
         element.tap()
         sleep(1)
+    }
+
+    // iOS 26 labels the search cancel button "Tutup" (id) / "Close" (en) instead of "Batalkan" / "Cancel".
+    private func endSearch() {
+        for label in ["Batalkan", "Cancel", "Tutup", "Close"] {
+            let button = app.buttons.matching(NSPredicate(format: "label ==[c] %@ OR identifier ==[c] %@", label, label)).firstMatch
+            guard button.exists else { continue }
+            button.tap()
+            sleep(1)
+        }
     }
 
     private func element(containing text: String, and other: String? = nil) -> XCUIElement {
