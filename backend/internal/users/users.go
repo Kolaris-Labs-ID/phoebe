@@ -78,6 +78,9 @@ type Patch struct {
 // NormalizeDisplayName trims and validates a display name (≤ 100 characters).
 func NormalizeDisplayName(field, s string) (string, *apperr.FieldError) {
 	s = strings.TrimSpace(s)
+	if !apperr.ValidText(s) {
+		return "", &apperr.FieldError{Field: field, Reason: apperr.ReasonInvalid}
+	}
 	if utf8.RuneCountInString(s) > MaxDisplayName {
 		return "", &apperr.FieldError{Field: field, Reason: apperr.ReasonTooLong}
 	}

@@ -302,6 +302,9 @@ func applyEdits(cur []Segment, edits []Edit, resolved []string) ([]Segment, erro
 		if e.Text == nil {
 			return nil, apperr.Content(p+"/text", apperr.ReasonRequired)
 		}
+		if !apperr.ValidText(*e.Text) {
+			return nil, apperr.Content(p+"/text", apperr.ReasonInvalid)
+		}
 		if utf8.RuneCountInString(*e.Text) > MaxSegmentText {
 			return nil, apperr.Content(p+"/text", apperr.ReasonTooLong)
 		}

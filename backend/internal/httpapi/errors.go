@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"phoebe/internal/apperr"
 	"phoebe/internal/db"
 	"phoebe/internal/jsonx"
@@ -78,8 +80,15 @@ type errorObj struct {
 	RequestID string         `json:"request_id"`
 }
 
+// isPgTextError: Postgres rejected a text/jsonb value (U+0000 or invalid UTF-8) that a
+// validator missed; the client sent bad input, so it is a 422, not a 500.
+func isPgTextError(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && (pe.Code == "22021" || pe.Code == "22P05")
+}
+
 // toAppErr maps any error to an apperr: apperr as-is, body limit → payload_too_large,
-// DB unreachable → unavailable, everything else → internal.
+// rejected text → validation_failed, DB unreachable → unavailable, everything else → internal.
 func toAppErr(err error) *apperr.Error {
 	var ae *apperr.Error
 	if errors.As(err, &ae) {
@@ -91,6 +100,9 @@ func toAppErr(err error) *apperr.Error {
 	var mbe *http.MaxBytesError
 	if errors.As(err, &mbe) {
 		return apperr.New(apperr.PayloadTooLarge)
+	}
+	if isPgTextError(err) {
+		return apperr.Validation([]apperr.FieldError{}...)
 	}
 	if db.IsUnavailable(err) {
 		return apperr.New(apperr.Unavailable)
@@ -105,6 +117,9 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	info := codeTable[ae.Code]
 	if info.status >= 500 && !errors.Is(r.Context().Err(), context.Canceled) {
 		s.Log.ErrorContext(r.Context(), "http.error", "route", r.Pattern, "http_status", info.status, "error", err.Error())
+	}
+	if isPgTextError(err) {
+		s.Log.WarnContext(r.Context(), "http.unvalidated_text", "route", r.Pattern)
 	}
 	details := ae.Details
 	if details == nil {
