@@ -138,6 +138,7 @@ private struct ManualNotesCard: View {
 
 private struct AINotesCard: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let data: DetailData
     let model: MeetingDetailModel
     let player: PlayerModel
@@ -196,23 +197,30 @@ private struct AINotesCard: View {
     }
 
     private var header: some View {
-        HStack(spacing: Spacing.sm) {
-            Label { Text(L("detail.notes.ai", table: .meetingDetail)) } icon: { Image(systemName: "sparkles") }
-                .font(Typography.headline)
-                .foregroundStyle(Palette.aiOrigin)
-                .accessibilityAddTraits(.isHeader)
-            if document?.isStale == true { StatusChip(.outdated) }
-            Spacer()
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: Spacing.sm))
+            : AnyLayout(HStackLayout(spacing: Spacing.sm))
+        return layout {
+            EditorFlowLayout(spacing: Spacing.sm) {
+                Label { Text(L("detail.notes.ai", table: .meetingDetail)) } icon: { Image(systemName: "sparkles") }
+                    .font(Typography.headline)
+                    .foregroundStyle(Palette.aiOrigin)
+                    .accessibilityAddTraits(.isHeader)
+                if document?.isStale == true { StatusChip(.outdated) }
+            }
+            if !dynamicTypeSize.isAccessibilitySize { Spacer() }
             if document != nil {
-                Button { model.showVersions = .aiNotes } label: {
-                    Image(systemName: "clock.arrow.circlepath").minTouchTarget()
+                HStack(spacing: Spacing.sm) {
+                    Button { model.showVersions = .aiNotes } label: {
+                        Image(systemName: "clock.arrow.circlepath").minTouchTarget()
+                    }
+                    .accessibilityLabel(Text(L("doc.versions", table: .meetingDetail)))
+                    Button(L("detail.notes.edit", table: .meetingDetail)) {
+                        app.path.append(.editor(meetingID: data.meeting.id, kind: .aiNotes))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(Palette.accent)
                 }
-                .accessibilityLabel(Text(L("doc.versions", table: .meetingDetail)))
-                Button(L("detail.notes.edit", table: .meetingDetail)) {
-                    app.path.append(.editor(meetingID: data.meeting.id, kind: .aiNotes))
-                }
-                .buttonStyle(.bordered)
-                .tint(Palette.accent)
             }
         }
     }

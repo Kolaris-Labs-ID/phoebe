@@ -49,39 +49,40 @@ struct EditorFlowLayout: Layout {
     var spacing: CGFloat = Spacing.sm
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
-        let width = rows.map(\.width).max() ?? 0
-        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
-        return CGSize(width: proposal.width ?? width, height: height)
+        Self.arrange(width: proposal.width, spacing: spacing, measure: subviews.map { $0.sizeThatFits }).size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for row in arrange(width: bounds.width, subviews: subviews) {
-            var x = bounds.minX
-            for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
-                subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
-                x += size.width + spacing
-            }
-            y += row.height + spacing
+        let frames = Self.arrange(width: bounds.width, spacing: spacing, measure: subviews.map { $0.sizeThatFits }).frames
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
         }
     }
 
-    private struct Row { var indices: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
-
-    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
-        var rows: [Row] = [Row()]
-        for (index, view) in subviews.enumerated() {
-            let size = view.sizeThatFits(.unspecified)
-            let needed = rows[rows.count - 1].indices.isEmpty ? size.width : rows[rows.count - 1].width + spacing + size.width
-            if needed > width, !rows[rows.count - 1].indices.isEmpty { rows.append(Row()) }
-            let row = rows.count - 1
-            rows[row].width = rows[row].indices.isEmpty ? size.width : rows[row].width + spacing + size.width
-            rows[row].height = max(rows[row].height, size.height)
-            rows[row].indices.append(index)
+    // Items are measured at the line width, so one wider than a line takes the whole line and wraps its own text.
+    static func arrange(width: CGFloat?, spacing: CGFloat, measure: [(ProposedViewSize) -> CGSize]) -> (frames: [CGRect], size: CGSize) {
+        let limit = width ?? .infinity
+        var frames: [CGRect] = []
+        var rowStart = 0, x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, usedWidth: CGFloat = 0
+        func closeRow() {
+            for i in rowStart..<frames.count { frames[i].origin.y = y + (rowHeight - frames[i].height) / 2 }
+            y += rowHeight + spacing
+            rowStart = frames.count
+            x = 0
+            rowHeight = 0
         }
-        return rows.filter { !$0.indices.isEmpty }
+        for item in measure {
+            var size = item(ProposedViewSize(width: width, height: nil))
+            size.width = min(size.width, limit)
+            if frames.count > rowStart, x + size.width > limit { closeRow() }
+            frames.append(CGRect(origin: CGPoint(x: x, y: 0), size: size))
+            usedWidth = max(usedWidth, x + size.width)
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        guard !frames.isEmpty else { return ([], .zero) }
+        closeRow()
+        return (frames, CGSize(width: usedWidth, height: y - spacing))
     }
 }
 

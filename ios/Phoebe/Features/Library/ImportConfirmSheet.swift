@@ -5,6 +5,7 @@ struct ImportConfirmSheet: View {
     let onUpload: (TranscriptionLanguage) -> Void
     let onCancel: () -> Void
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var language: TranscriptionLanguage = .auto
 
     var body: some View {
@@ -61,7 +62,7 @@ struct ImportConfirmSheet: View {
                 .background(Palette.bg)
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .interactiveDismissDisabled()
         .task {
             language = ProfilePreferences.transcriptionLanguage(app: app)
