@@ -255,6 +255,46 @@ func TestPurgeAccountRevokesApple(t *testing.T) {
 	}
 }
 
+// Issue #3: the account purge must not free deleted meeting ids for reuse.
+func TestMeetingTombstonesSurviveAccountPurge(t *testing.T) {
+	pool := testutil.DB(t)
+	cfg := testutil.Config(t)
+	store := testutil.Storage(t)
+	svc := users.New(pool, cfg, store, nil, testutil.DiscardLogger())
+	ms := meetings.New(pool, cfg, store, testutil.DiscardLogger())
+	u := testutil.CreateUser(t, pool, 60)
+	deleted := testutil.CreateMeeting(t, pool, u.ID)
+	live := testutil.CreateMeeting(t, pool, u.ID)
+	if _, err := ms.Delete(ctx, u.ID, deleted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Delete(ctx, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `UPDATE jobs SET run_after = now() WHERE type = 'purge_account'`)
+	if ran, err := runner(pool, svc).RunOnce(ctx); !ran || err != nil {
+		t.Fatal(ran, err)
+	}
+	if count(t, pool, `SELECT count(*) FROM users WHERE id = $1`, u.ID) != 0 {
+		t.Fatal("user not purged")
+	}
+	if count(t, pool, `SELECT count(*) FROM deleted_meetings WHERE id IN ($1, $2) AND user_id IS NULL AND deleted_at IS NOT NULL`,
+		deleted, live) != 2 {
+		t.Fatal("tombstones not kept with the owner cleared")
+	}
+
+	v := testutil.CreateUser(t, pool, 60)
+	tz := "UTC"
+	for _, id := range []string{deleted, live} {
+		if _, _, err := ms.Create(ctx, v.ID, meetings.CreateInput{ID: &id, Timezone: &tz}); !apperr.Is(err, apperr.MeetingIDConflict) {
+			t.Fatal("purged account's meeting id reused:", err)
+		}
+		if _, err := ms.Delete(ctx, v.ID, id); !apperr.Is(err, apperr.NotFound) {
+			t.Fatal("delete of a purged meeting id:", err)
+		}
+	}
+}
+
 func TestPurgeAccountWithoutAppleOrToken(t *testing.T) {
 	pool := testutil.DB(t)
 	cfg := testutil.Config(t)

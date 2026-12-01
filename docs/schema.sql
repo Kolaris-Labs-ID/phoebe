@@ -122,13 +122,15 @@ CREATE INDEX meetings_user_sort_idx ON meetings (user_id, sort_at DESC, id DESC)
 CREATE INDEX meetings_folder_idx ON meetings (folder_id) WHERE folder_id IS NOT NULL;
 CREATE INDEX meetings_title_trgm_idx ON meetings USING gin (title gin_trgm_ops);
 
--- Permanent tombstone: written in the delete tx, kept after purge, so a stale outbox
--- can never recreate a deleted meeting id (POST /v1/meetings → 409 meeting_id_conflict).
+-- Permanent tombstone: written in the delete tx, kept after meeting and account purge, so a
+-- stale outbox can never recreate a deleted meeting id (POST /v1/meetings → 409 meeting_id_conflict).
+-- The account purge only clears user_id; no content is ever stored here.
 CREATE TABLE deleted_meetings (
     id         uuid PRIMARY KEY,
-    user_id    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    user_id    uuid REFERENCES users (id) ON DELETE SET NULL,
     deleted_at timestamptz NOT NULL
 );
+CREATE INDEX deleted_meetings_user_idx ON deleted_meetings (user_id) WHERE user_id IS NOT NULL;
 
 CREATE TABLE meeting_tags (
     meeting_id uuid NOT NULL,
